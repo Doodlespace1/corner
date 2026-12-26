@@ -60,7 +60,9 @@
 
   // ---- Energy ----
   // A day the band mostly was not worn: total near resting burn and almost no steps.
-  const worn = (d, base) => d && has(d.burn) && !(d.burn < base * 1.1 && (d.steps || 0) < 1000);
+  // Nor does a day count if hours are missing, such as the day the band was set up. 22 allows for clock changes.
+  const whole = d => !(d && has(d.hrs) && d.hrs < 22);
+  const worn = (d, base) => d && has(d.burn) && whole(d) && !(d.burn < base * 1.1 && (d.steps || 0) < 1000);
 
   /* Back-calculates true expenditure from food and weight change, then blends it with the band.
      Prior: the band is unbiased but could be 15% off (1 sd). Evidence: measured / band, with its own error. */
@@ -232,6 +234,12 @@
     else if (tc && hdl && tg && tg <= 800) { r.ldl = tc / 0.948 - hdl / 0.971 - (tg / 8.56 + tg * r.nonHdl / 2140 - tg * tg / 16100) - 9.44; r.ldlFrom = 'calculated'; }
     return r;
   }
+  // Blood results are always stored in mg/dL and percent; these convert what a lab or meter shows.
+  const PER_MMOL = { glu: 18.016, tc: 38.67, hdl: 38.67, ldl: 38.67, nonHdl: 38.67, tg: 88.57, apob: 100 }; // ApoB is g/L beside mmol/L
+  const LIMITS = { glu: [20, 900], tc: [50, 1000], hdl: [7, 200], ldl: [10, 800], tg: [10, 3500], apob: [10, 400], ins: [0.1, 1000], a1c: [3, 20] };
+  const toMg = (k, v, mmol) => k === 'a1c' ? (v > 20 ? 0.09148 * v + 2.152 : v) : mmol && PER_MMOL[k] ? v * PER_MMOL[k] : v; // A1c above 20 can only be mmol/mol
+  const fromMg = (k, v, mmol) => (mmol && PER_MMOL[k] ? v / PER_MMOL[k] : v);
+  const plausible = (k, mg) => mg >= LIMITS[k][0] && mg <= LIMITS[k][1];
   const homaIr = (glu, ins) => (glu && ins ? glu * ins / 405 : null);
   const band = (k, v, sex) => { // [status, words] from standard US adult cut-offs
     const T = {
@@ -271,5 +279,5 @@
   function zq(p) { let lo = -9, hi = 0; for (let i = 0; i < 60; i++) { const m = (lo + hi) / 2; ncdf(m) < p ? (lo = m) : (hi = m); } return lo; }
   function ncdf(z) { const t = 1 / (1 + 0.2316419 * Math.abs(z)), d = Math.exp(-z * z / 2) / 2.5066282746; const q = d * t * (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429)))); return z < 0 ? q : 1 - q; }
 
-  root.E = { KCAL_PER_KG, num, has, mean, sd, clamp, toN, fromN, addDays, range, linreg, bmrMifflin, bmrKatch, bmr, bmi, navyBodyFat, dailyWeights, weightTrend, weightSlope, worn, calibrate, calorieTarget, project, protein, hrMaxTanaka, hrr, zoneOf, trimp, zones, loadSeries, keytel, runVO2, burn, mergeSessions, kindOf, e1rm, riegel, vdot, cooper, vo2FromRun, baseline, readiness, sleepStats, lipids, homaIr, band, glucoseStats, pearson, patterns };
+  root.E = { KCAL_PER_KG, num, has, mean, sd, clamp, toN, fromN, addDays, range, linreg, bmrMifflin, bmrKatch, bmr, bmi, navyBodyFat, dailyWeights, weightTrend, weightSlope, whole, toMg, fromMg, plausible, worn, calibrate, calorieTarget, project, protein, hrMaxTanaka, hrr, zoneOf, trimp, zones, loadSeries, keytel, runVO2, burn, mergeSessions, kindOf, e1rm, riegel, vdot, cooper, vo2FromRun, baseline, readiness, sleepStats, lipids, homaIr, band, glucoseStats, pearson, patterns };
 })(typeof window === 'undefined' ? globalThis : window);

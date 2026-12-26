@@ -59,6 +59,19 @@
     }
     return out;
   }
+  // Which local hours of each day have calorie data. The first day with a new band only starts part way through.
+  async function hours(token, from, to) {
+    const iso = d => new Date(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)).toISOString(), by = {}; let n = 0;
+    for (let a = from; a < to; a = addDays(a, 14)) {
+      const b = addDays(a, 14) < to ? addDays(a, 14) : to; let page;
+      do {
+        const j = await call(token, 'total-calories/dataPoints:rollUp', { range: { startTime: iso(a), endTime: iso(b) }, windowSize: '3600s', pageSize: 1000, ...(page && { pageToken: page }) });
+        (j.rollupDataPoints || []).forEach(p => { if (!(p.totalCalories && p.totalCalories.kcalSum > 0)) return; const t = new Date(p.startTime), d = ymd({ year: t.getFullYear(), month: t.getMonth() + 1, day: t.getDate() }); (by[d] = by[d] || new Set()).add(t.getHours()); n++; });
+        page = j.nextPageToken;
+      } while (page);
+    }
+    return { by, n };
+  }
   async function minutes(token, w) {
     const j = await call(token, 'heart-rate/dataPoints:rollUp', { range: { startTime: w.start, endTime: new Date(Date.parse(w.end) + 12e4).toISOString() }, windowSize: '60s', pageSize: 1000 });
     const pts = (j.rollupDataPoints || []).filter(p => p.heartRate && p.heartRate.beatsPerMinuteAvg).sort((a, b) => a.startTime.localeCompare(b.startTime));
@@ -98,6 +111,7 @@
     const samp = (type, prop, f) => list(token, type, type.replace(/-/g, '_') + '.sample_time.civil_time', from, to).then(a => { a.forEach(p => { const v = p[prop]; if (v) f(ymd(v.sampleTime.civilTime && v.sampleTime.civilTime.date) || v.sampleTime.physicalTime.slice(0, 10), v, p); }); return a.length; });
     const jobs = [
       ['Calories burned', () => roll('total-calories', 14, 'burn', p => p.totalCalories && p.totalCalories.kcalSum)],
+      ['Hours recorded', () => hours(token, from, to).then(r => { for (const d in r.by) { put(d, 'hrs', r.by[d].size); put(d, 'h0', Math.min(...r.by[d])); } return r.n; })],
       ['Active calories', () => roll('active-energy-burned', 90, 'active', p => p.activeEnergyBurned && p.activeEnergyBurned.kcalSum)],
       ['Steps', () => roll('steps', 90, 'steps', p => p.steps && p.steps.countSum)],
       ['Resting heart rate', () => day('daily-resting-heart-rate', 'dailyRestingHeartRate', (d, v) => put(d, 'rhr', v.beatsPerMinute))],
@@ -110,7 +124,7 @@
       ['Weight', () => samp('weight', 'weight', (d, v, p) => res.weights.push({ id: 'g' + v.sampleTime.physicalTime, src: 'google', date: d, kg: v.weightGrams / 1000 }))],
       ['Body fat', () => samp('body-fat', 'bodyFat', (d, v) => put(d, 'bf', v.percentage))],
       ['Blood sugar', () => samp('blood-glucose', 'bloodGlucose', (d, v) => { const t = (v.sampleTime.civilTime && v.sampleTime.civilTime.time) || {}; res.glucose.push({ id: 'g' + v.sampleTime.physicalTime, src: 'google', date: d, min: (t.hours || 0) * 60 + (t.minutes || 0), mg: v.bloodGlucoseMilligramsPerDeciliter, when: v.measurementTiming === 'FASTING' ? 'fasting' : v.measurementTiming === 'AFTER_MEAL' ? 'after' : 'other' }); })],
-      ['Workouts', () => list(token, 'exercise', 'exercise.interval.civil_start_time', from, to).then(a => { res.workouts = a.map(mapExercise).filter(Boolean); return a.length; })]
+      ['Workouts', () => list(token, 'exercise', 'exercise.interval.civil_start_time', from, to).then(a => { res.workouts = a.map(mapExercise).filter(w => w && Date.parse(w.end) - Date.parse(w.start) >= 6e4); return res.workouts.length; })]
     ];
     let done = 0; const queue = jobs.slice();
     await Promise.all([0, 1, 2, 3].map(async () => {
